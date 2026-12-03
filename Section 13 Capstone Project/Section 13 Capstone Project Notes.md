@@ -632,6 +632,197 @@ We will remove this test case later and write real test cases. However, we want 
 
 Software engineering practice demands you to prepare your test cases even before you code your application.
 
+I prepared some input data and a list of expected outputs. I will write test cases to validate my application  and pass the test case if the output matches the results I already prepared.
+
+What else do you need? I know I will need one main file. We know we will take two command line arguments for my project. Environment and Load date.
+
+sbdl_main.py
+
+```python
+import sys
+
+from lib import Utils
+from lib.logger import Log4j
+
+# This is our starter main method.
+if __name__ == '__main__':
+
+    if len(sys.argv) < 3:
+        # Environments and load date
+        # The environment tells which environment the project is running.
+        # The load date is another argument and is part of the requirement.
+        # We need a load date and process data only for the given load date.
+        print("Usage: sbdl {local, qa, prod} {load_date} : Arguments are missing")
+        sys.exit(-1)
+
+    # Then we created a Spark Session and used a Utils package to create the Spark session.
+    job_run_env = sys.argv[1].upper()
+    # We are also using the Log4J package to create a logger.
+    load_date = sys.argv[2]
+
+    spark = Utils.get_spark_session(job_run_env)
+    logger = Log4j(spark)
+
+    logger.info("Finished creating Spark Session")
+```
+
+We need to follow a modular design and apply code reuse wherever possible. So instead of writing all our code in the sbdl_main.py, I will create a library and reusable functions. So let me add a lib directory to the project. Python library needs an empty __init__.py file.
+
+For a start, I also created Utils and logger packages. I defined the get_spark_session() function in the Utils.py.
+
+Utils.py
+
+```python
+from pyspark.sql import SparkSession
+
+# The get_spark_session() will create a new Spark Session depending on the current environment.
+# So, when I am running my project locally, it will create a Spark session configured according to the local environemnt.
+# Similarly, when running it in other environments, such as QA or PROD,
+def get_spark_session(env):
+    # We have an if/else to configure the Spark session according to the environment.
+    if env == "LOCAL":
+        return SparkSession.builder \
+            .config('spark.driver.extraJavaOptions',
+                    '-Dlog4j.configuration=file:log4j.properties') \
+            .master("local[2]") \
+            .enableHiveSupport() \
+            .getOrCreate()
+    else:
+        return SparkSession.builder \
+            .enableHiveSupport() \
+            .getOrCreate()
+```
+
+The next important thing is to set up your logger. We can use the print statement to send some debug messages to the console. However, using print for debugging messages is not a good practice. We cannot switch off the print messages without changing the code. So it is a good practice to set up a logger for your application. That's why I also created a logger package.
+
+Spark uses Log4J for logging. So it is a good idea to reuse the same log4j that Spark uses. And this package does the necessary things to get the Log4J instance from Spark and set it up for our application.
+
+logger.py
+
+```python
+class Log4j(object):
+    def __init__(self, spark):
+        log4j = spark._jvm.org.apache.log4j
+        self.logger = log4j.LogManager.getLogger("sbdl")
+
+    def warn(self, message):
+        self.logger.warn(message)
+
+    def info(self, message):
+        self.logger.info(message)
+
+    def error(self, message):
+        self.logger.error(message)
+
+    def debug(self, message):
+        self.logger.debug(message)
+```
+
+The Log4J also requires a log4j.properties file.
+
+log4j.properties
+
+```properties
+# Set everything to be logged to the console
+log4j.rootCategory=WARN, console
+
+# define console appender
+log4j.appender.console=org.apache.log4j.ConsoleAppender
+log4j.appender.console.target=System.out
+log4j.appender.console.layout=org.apache.log4j.PatternLayout
+log4j.appender.console.layout.ConversionPattern=%d{yy/MM/dd HH:mm:ss} %p %c{1}: %m%n
+
+#application log
+log4j.logger.sbdl=INFO, console, file
+log4j.additivity.sbdl=false
+
+#define following in Java System
+# -Dlog4j.configuration=file:log4j.properties
+
+# Recommendations from Spark template
+log4j.logger.org.apache.spark.repl.Main=WARN
+log4j.logger.org.spark_project.jetty=WARN
+log4j.logger.org.spark_project.jetty.util.component.AbstractLifeCycle=ERROR
+log4j.logger.org.apache.spark.repl.SparkIMain$exprTyper=INFO
+log4j.logger.org.apache.spark.repl.SparkILoop$SparkILoopInterpreter=INFO
+log4j.logger.org.apache.parquet=ERROR
+log4j.logger.parquet=ERROR
+log4j.logger.org.apache.hadoop.hive.metastore.RetryingHMSHandler=FATAL
+log4j.logger.org.apache.hadoop.hive.ql.exec.FunctionRegistry=ERROR
+```
+
+
+Almost every application will also require some configuration files. So let me add a conf directory and include two configuration files. sdbl.conf and spark.conf:
+
+<img src="pics/72-project-structure-2.png" width="600" />
+<br>
+<br>
+
+We will use sbdl.conf to keep application-specific configurations. This approach gives me the flexibility to configure my application for different environments using a single config file.
+
+sdbl.conf
+
+```conf
+# We have one section for LOCAL mode configurations.
+[LOCAL]
+enable.hive = false
+hive.database = null
+kafka.topic = sbdl_kafka_cloud
+# Then we need to deploy the application in the QA cluster, so we have a section for QA.
+[QA]
+enable.hive = true
+hive.database = sbdl_db_qa
+kafka.topic = sbdl_kafka_qa
+# Similarly, we have a separate section for the production environment.
+[PROD]
+enable.hive = true
+hive.database = sbdl_db
+kafka.topic = sbdl_kafka
+```
+
+And spark.conf will be dedicated to spark configurations.
+
+spark.conf
+
+```conf
+[LOCAL]
+spark.app.name = sbdl-local
+spark.executor.instances = 2
+spark.executor.cores = 1
+spark.executor.memory = 1G
+spark.sql.shuffle.partitions = 5
+[QA]
+spark.app.name = sbdl-qa
+spark.executor.instances = 2
+spark.executor.cores = 1
+spark.executor.memory = 4G
+spark.sql.shuffle.partitions = 1000
+[PROD]
+spark.app.name = sbdl
+spark.executor.instances = 2
+spark.executor.cores = 1
+spark.executor.memory = 4G
+spark.sql.shuffle.partitions = 1000
+```
+
+So a typical Spark project requires at-least two configuration files. These config files can have different sections.
+
+Lastly, we will need one shell script to submit your spark application. We know the spark application must use the spark-submit command to start executing on the cluster. So you need a shell script containing the spark-submit command.
+
+sbdl_submit.sh
+
+```sh
+spark-submit --master yarn --deploy-mode cluster \
+--py-files sdbl_lib.zip \
+--files conf/sdbl.conf,conf/spark.conf,log4j.properties \
+sbdl_main.py qa 2022-08-02
+```
+
+We will add a few more things as we develop our application.
+
+We achieved a significant milestone and created a starter project. We created a typical project structure for any Spark project that goes on Hadoop platform. Your company may already have a similar project template.
+
+I have included the starter project with the directory structure and files in your download resources.
 
 [⬆ Back to content](#content)
 
@@ -641,9 +832,121 @@ Software engineering practice demands you to prepare your test cases even before
 
 [⬆ Back to content](#content)
 
-### Subheader
+We will work in 'Project\SBDL - Starter' folder.
+
+Create a miniconda environemnt:
+
+    tertminal --> conda create -n pyspark-local -c conda-forge python=3.10 openjdk=17 pytest pip
+
+Activate it:
+
+    terminal --> conda activate pyspark-local
 
 
+
+Install pyspark:
+
+     (pyspark-local) terminal --> python -m pip install "pyspark==3.3.0"
+
+Add java home to user environment path
+
+     (pyspark-local) terminal --> $env:JAVA_HOME = Join-Path $env:CONDA_PREFIX "Library"
+
+Import packages:
+
+    (pyspark-local) terminal --> python -c "import sys, pyspark, pytest; print(sys.version); print('PySpark:', pyspark.__version__); print('pytest:', pytest.__version__)"
+
+Check for broken dependancies:
+
+    terminal --> python -m pip check
+
+Check installed python version:     
+    terminal --> python --version
+
+    result: Python 3.10.22
+
+We also need pip and pipenv for this project.
+
+Check for pip version           
+    terminal --> pip --version
+
+If you have Python 3.10, you will most likely have pip installed. It comes with Python.
+
+Install pip env     
+    terminal --> pip install pipenv     
+    or for miniconda setup:     
+    terminal --> conda install pipenv       
+
+Now you need to add the pipenv scripts to your PATH environment variable.
+
+But where are your pipenv scripts? Let us check that. So this command tells us the location of your site-packages.
+    terminal --> py -m site --user-site
+
+    result: C:\Users\user_name\AppData\Roaming\Python\Python314\site-packages
+
+Copy the site package location and replace the last part from this location with the Scripts.       
+
+Modified location: C:\Users\user_name\AppData\Roaming\Python\Python314\Scripts
+
+Now you need to add this location to your PATH environment variable. You can use the SETX command to add this value to your PATH.
+
+Here is an example of the SETX command.     
+    terminal --> setx PATH "%PATH%;C:\Users\user_name\AppData\Roaming\Python\Python314\Scripts"
+
+    result: SUCCESS: Specified value was saved.
+
+But you can also go to the Windows Advanced System Settings and modify your PATH environment variable to include this directory in your PATH.
+
+Assuming you added the location to the PATH environment variable, you can now start a new command window and test it.       
+    terminal --> pipenv --version
+
+    result: pipenv, version 2026.7.1
+
+Set parameters in IDE:      
+- PyCharm - Run/Debug Configuration/main.py     
+   - Configuration tab/Parameters: local 2022-08-02     
+   - click 'OK' button      
+- VS Code setup
+    - Open the course repository root and select the pyspark-dev interpreter using Ctrl+Shift+P → Python: Select Interpreter.
+
+```json
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "SBDL: Starter",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/Section 13 Capstone Project/SBDL - Starter/sbdl_main.py",
+            "cwd": "${workspaceFolder}/Section 13 Capstone Project/SBDL - Starter",
+            "args": ["local", "2022-08-02"],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "SBDL: Developed",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/Section 13 Capstone Project/SBDL/main.py",
+            "cwd": "${workspaceFolder}/Section 13 Capstone Project/SBDL",
+            "args": ["local", "2022-08-02"],
+            "console": "integratedTerminal"
+        }
+    ]
+}
+```
+
+    - Ensure the configuration’s JAVA_HOME points to Java 17 in your Conda environment.
+    - Open Run and Debug and press F5.
+
+Open the project folder (Project\SBDL - Starter) in IDE (Pycharm or VSCode) and run main.py:
+
+    terminal --> python sbdl_main.py local 2022-08-02
+
+Run the tests
+
+    terminal --> python -m pytest test_pytest_sbdl.py -v -s
+
+The test should pass successful.
 
 [⬆ Back to content](#content)
 
