@@ -15,20 +15,6 @@
 
 
 
-filename.py
-
-```python
-
-
-```
-
-Run the file
-    terminal --> python filename.py
-
-Result:
-
-
-
 <img src="pics/name.png" width="800" />
 <br>
 <br>
@@ -957,8 +943,185 @@ The test should pass successful.
 
 [⬆ Back to content](#content)
 
-### Subheader
+Now it's time to push the starter project into source control, so your team can start working on it. We have many source control systems in the market. GitHub, GitLab and BitBucket are amongst the most popular ones. Cloud providers such as Azure also offer Git source control. However, all of these are an implementation of an open source git distributed version control system. So they work in the same way. You learn to work with one, the same applies to all the tools. 
 
+We will be using the Free GitHub edition for our project.
+
+We will use public repository SBDL - https://github.com/DanAOne26/SBDL
+
+Anyone can come and look at the repository to see the code. In your company, you will only have a private repository and grant permissions to your team. It should not be open to everyone.
+
+But we have only one master branch. We do not want all your team members to push incorrect or incomplete code in the master branch and corrupt it. We do not want all your team members to push incorrect or incomplete code in the master branch and corrupt it. So we need to create some more branches and establish a process that the team should follow.
+
+Create a new branch named 'release'
+
+    terminal --> git checkout -b release
+
+Publish the branch
+
+    terminal --> git push -u origin release
+
+Create one more branch named 'dev' 
+
+    terminal --> git checkout -b dev
+
+Publish the branch
+
+    terminal --> git push -u origin dev
+
+
+Check the branches 
+
+    terminal --> git branch
+
+
+We should protect the amin branch as we set cofigurations in repo settings
+
+- repo/settings/branches/add rule/
+- Branch name pattern - main
+  - Enable Require pull request before merging
+  - Disable Require approvals
+  - Create
+
+We will protect this branch, so anyone willing to commit code in this branch must raise a pull request. In an ideal case, you should add at least one or two reviewers. And that's necessary, so your team cannot commit anything to the main branch without a proper review and approval process. We have many other protections but let's keep it simple for this project.
+
+Now go to the home page and you will see three branches. That's all. We are now ready to start working on this project.
+
+But Why I created three branches. And what is my code commit process? Let's define it. We have three branches in this project. Master, Release and Dev.
+
+<img src="pics/72-git-branches-structure.png" width="600" />
+<br>
+<br>
+
+The master branch is dedicated to production deployment. The code from the master branch will go to the production environment. So, the master branch must be highly protected. No team member should be directly working or committing anything to the master branch. The Release branch is dedicated to the QA environment. The code from the release branch will go to the QA environment. In an ideal case, your team should also not work directly in the release branch. The Dev branch is for the development team. But your team members will not work in the dev branch also. So where do they work? Let's assume I am a developer on your team. I want to work on this project and add some new features to this starter project. So I will create one new branch for myself. Then I will work in my branch and commit the code. Then I will raise a pull request to merge my changes into the Dev branch. Everyone will do the same. So all the team members will create one branch for themselves, make changes and raise a pull request for the dev branch.
+
+End of the development cycle, everyone in the team will make sure to commit changes in the dev branch. Once all the changes are received in the dev branch, one team member will merge the dev branch into the release branch. And that's the end of the QA release.
+
+The final code from the release branch will go to QA for testing. Once you have the testing signoff, you will merge the release branch to the master branch, so the code from the master branch will go to production. That's a typical process in most projects. 
+
+How does it work in real life? Let's assume I am a developer in the team. I want to make some changes to the project, So I will create one feature branch. Let us do it. I will go to the repository and create a new branch for myself. The source for the feature is the dev branch. Give some name to your feature branch and create it. The source for the feature is the 'dev' branch. Give some name to your feature branch and create it.
+
+Check if we are currently on 'dev' branch
+
+    terminal --> git branch
+
+Create branch named 'feature-1' 
+
+    terminal --> git checkout -b feature-1
+
+Publish the branch
+
+    terminal --> git push -u origin feature-1
+
+Come back to the home page, and you will see one more branch.
+
+We have a copy of our project on our loccal machine
+
+Enable virtual environemnt and test the project.
+
+    terminal --> conda activate pyspark-local
+
+Run the project
+
+    terminal --> python main.py local 2022-08-02
+
+Run the tests
+
+    terminal --> python -m pytest test_pytest_sbdl.py -v -s
+
+The test should pass successful.
+
+
+Now let's assume I want to make some changes. So I was given a task to create a ConfigLoader package. Let me add some code. That's all. I have made and tested my changes, and I know it works perfectly fine. I mean, I just copied some code here for the demo. But in an actual project, you will develop, test, and prepare. I am assuming all that is done.
+
+
+ConfigLoader.py
+
+```python
+import configparser
+from pyspark import SparkConf
+
+
+def get_config(env):
+    config = configparser.ConfigParser()
+    config.read("conf/sbdl.conf")
+    conf = {}
+    for (key, val) in config.items(env):
+        conf[key] = val
+    return conf
+
+
+def get_spark_conf(env):
+    spark_conf = SparkConf()
+    config = configparser.ConfigParser()
+    config.read("conf/spark.conf")
+
+    for (key, val) in config.items(env):
+        spark_conf.set(key, val)
+    return spark_conf
+
+
+def get_data_filter(env, data_filter):
+    conf = get_config(env)
+    return "true" if conf[data_filter] == "" else conf[data_filter]
+```
+
+
+Now I want to push my code to the source control.
+
+Check that we are on feature-1 branch
+
+    terminal --> git branch
+
+Check changes
+
+    terminal --> git status
+
+Add the changes
+
+    terminal --> git add .
+
+Commit the changes
+
+    terminal --> git cm 'added ConfigLoader'
+
+Push the changes to the repo
+
+    terminal --> git push
+
+My code went to the repository. Let me go to my repository and see it. GitHub is smart enough to tell me about a new change waiting for the merge.
+
+So let's assume I am done with my development. Now it's time to realize the code for the QA environment. I will raise a pull request to merge my changes to the dev branch.
+
+Create a new Pull Request (PR) and set the 'feature-1' branch as a source and 'dev' branch as a destination. Create the Pull Request.
+
+We raised a pull request to merge your changes to the dev branch. We will leave it here and inform my team lead or someone else in the team to review it once and approve it.
+
+I will go to the pull request, hit the merge button, and confirm it.
+
+And that's what we wanted. The dev branch is to collect changes from all the developers in the team. Once everything has arrived in the dev branch, we will do one round of testing in the dev branch. If everything is fine, we will merge the dev branch change to the release branch and deploy it in the QA environment.
+
+Let's assume dev branch testing is done. Everything is perfectly fine. We are ready to merge all the changes from the dev branch to the release branch. How to do it? Raise a new pull request. 
+
+Create a new Pull Request (PR) and set the 'dev' branch as a source and 'release' branch as a destination. Create the Pull Request, approve it also and merge the changes. It should be done by a reviewer, for that's fine for the demo. We are the only one here, so we will approve it.
+
+Now we will deploy the release branch to the QA environment, and the testing team will perform the testing activity. If there are bugs, we will fix them and merge bug fixes in the release branch once again. Deploy the changes, and the testing team will retest them. Development and bug fix works in the same way. I will create a new bug fix branch from the release branch, fix the issues and merge it back to the release branch. Now let's assume everything is done. My release branch is final. We know the code in this branch is fully functional, and there are no open issues. My testing team has given a signoff on this branch. So, you are now ready to go live. So, I will again raise one pull request to merge the release branch to the main branch.
+
+Create a new Pull Request (PR) and set the 'release' branch as a source and 'main' branch as a destination. Create the Pull Request. The reviewer will review it and approve it.
+
+That is all. Go back to home page. Let's check if my code changes have arrived in the main branch.
+
+So we are now ready to deploy the master branch to the production environment and go live.
+
+In a typical project, we will set up a code repository and create multiple branches. I showed you three branches to start with - master, release, dev and more. However, different projects might create a different branching structure. But these three are at the minimum. Other than these three, we may have multiple feature branches that team members will create themselves. We keep on deleting those feature branches every 2 - 3 months. But these main branches are there forever.
+
+<img src="pics/72-git-branches-structure.png" width="600" />
+<br>
+<br>
+
+The code in these branches will flow controlled following a well-defined process. I gave you an overview of a typical process. So the developers will create feature branches and work in their own branches. At the end of the development cycle, all changes are collected in the dev branch. The team will perform some testing to ensure everything is working fine. Then someone from the team will merge the dev branch with the release branch and deploy it to the QA environment. Once we finish QA testing and freeze the release branch, you will merge it to the master branch and deploy changes to the production environment. 
+
+That's how it works. And I showed you all the manual work. However, unit testing, regression testing, code quality check, and deployment to the QA or the PROD are often automated using the CI/CD pipeline. And that's what we will cover in the following lecture.
 
 
 [⬆ Back to content](#content)
