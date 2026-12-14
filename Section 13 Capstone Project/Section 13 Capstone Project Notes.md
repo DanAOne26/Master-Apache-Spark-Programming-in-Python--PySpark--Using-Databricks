@@ -1132,9 +1132,129 @@ That's how it works. And I showed you all the manual work. However, unit testing
 
 [⬆ Back to content](#content)
 
-### Subheader
+
+<img src="pics/75-CI-CD-flow.png" width="600" />
+<br>
+<br>
 
 
+<img src="pics/75-CI-CD-flow-by-branch.png" width="800" />
+<br>
+<br>
+
+We want automatic detection of creation or deletion of branches.
+
+We will use Jenkins for this demo CI/CD pipeline.
+
+Install GitHub plugin and configure GitHub connection. Set credentials with GitHub access token as a secret. 
+    - Craete GitHub access token (personal access token), give it repo permissions and admin:repo hook permissions.
+    - Set the token as Jenkins secret.
+
+Select the token as a cerdential in the Jenkins connection configuration with GitHub.
+
+This configuration should do 2 thinks
+1. Auto-create a Webhook in your GitHub account
+2. Send the build status back to the GitHub commit status
+
+In the GitHub Porject repository configure webhook in Settings/Webhooks
+    - Add webhook       
+      - Payload URL - the url our Jenkins server is running - example: http://xx.xxx.xxx.xx:xxxx/github-webhook/        
+      - Content type: application/json      
+      - Which events would you like to trigger this webhook: Let me select individual events        
+        - Branch or tag creation        
+        - Branch or tag deletion        
+        - Pull requests     
+        - Pushes        
+        - Active        
+      - Add webhook     
+
+This way we configure our GitHub to communicate with our Jenkins server
+
+The Jenkis pipeline is a script as follows:
+
+Section 13 Capstone Project\SBDL\Jenkinsfile
+
+```groovy
+pipeline {
+    agent any
+
+    stages {
+        stage('Build') {
+            steps {
+               sh 'pipenv --python python3 sync'
+            }
+        }
+        stage('Test') {
+            steps {
+               sh 'pipenv run pytest'
+            }
+        }
+        stage('Package') {
+	    when{
+		    anyOf{ branch "master" ; branch 'release' }
+	    }
+            steps {
+               sh 'zip -r sbdl.zip lib'
+            }
+        }
+	stage('Release') {
+	   when{
+	      branch 'release'
+	   }
+           steps {
+              sh "scp -i /home/prashant/cred/edge-node_key.pem -o 'StrictHostKeyChecking no' -r sbdl.zip log4j.properties sbdl_main.py sbdl_submit.sh conf prashant@40.117.123.105:/home/prashant/sbdl-qa"
+           }
+        }
+	stage('Deploy') {
+	   when{
+	      branch 'master'
+	   }
+           steps {
+               sh "scp -i /home/prashant/cred/edge-node_key.pem -o 'StrictHostKeyChecking no' -r sbdl.zip log4j.properties sbdl_main.py sbdl_submit.sh conf prashant@40.117.123.105:/home/prashant/sbdl-prod"
+           }
+        }
+    }
+}
+```
+
+Stage 'Build' - create a virtual environment and install all dependancies       
+Stage 'Test' - run tests        
+Stage 'Package', 'Release' or 'Deploy' - deploy the project     
+
+
+Create the pipline in Jenkins:      
+- New Item      
+- Pipeline name: SBDL-pipeline      
+- Multibranch pipeline      
+- OK        
+
+Configuration:              
+- Branch Sources        
+  - Add Source/GiHub        
+    - Set GitHub credentials        
+    - Set GitHub repository URL     
+    - Validate the connection       
+- Behaviors       
+  - Discover branches     
+    - Strategy: All branches      
+  - Add 'Checkout to the matching local branch'       
+  - Add 'Clean before checkout'       
+  - Add 'Clean after checkout'        
+  - Delete any other behavior     
+- Build Configuration     
+  - Mode: Jenkisfile
+  - Script path: jenkisfile
+- Save
+
+We can see our pipeline on Dashboard. When we click on the pipeline we can see all branches in our repository. All pipelines should run and build successfully.
+
+Now we open the repository and create new branch called feature-123. Modify some code and push the changes. This will trigger the pipeline again.
+
+When we go to jenkins server and refresh the miltibranch pipeline we should see new branch pipeline created for the new branch feature-123.        
+
+<img src="pics/75-CI-CD-flow-summary.png" width="600" />
+<br>
+<br>
 
 [⬆ Back to content](#content)
 
@@ -1144,9 +1264,387 @@ That's how it works. And I showed you all the manual work. However, unit testing
 
 [⬆ Back to content](#content)
 
-### Subheader
+In the earlier lectures, we created a starter project and gave a proper structure to our application.
+
+<img src="pics/76-project-structure-full.png" width="200" />
+<br>
+<br>
+
+Let us go through the code.
+
+In an ideal case, you should try coding it yourself and come back here to see how We have coded it and compare the solution. Alternatively, we can finish the code walk-through now and then try doing it yourself. Both approaches are great for your hands-on learning.
+
+SBDL/lib/ConfigLoader.py - The ConfigLoader is for loading configurations from the two config files we created. You can see those config files in the conf directory. - conf/sbdl.py and conf/spark.py. The ConfigLoader package creates three functions.
+
+```python
+import configparser
+from pyspark import SparkConf
+
+# The get_config() function will read the sbdl.conf file, place all the configurations in a python directory, and return it.
+# The idea is to read sbdl.conf only once at the start of the application and keep all the configurations in memory so we can use it wherever needed. We do not want to keep reading the sbdl.conf file multiple times. So we load it once in the main method and keep all the configurations in the memory.
+# The get_config() also takes the current environment as input. The values for the environment could be local, QA, or prod. The function will read the appropriate section from the sbdl.conf according to the current environment. So when running locally, it will read the configurations from the local section of the sbdl.conf. Similarly, when we are running in QA, it will read a section of the sbdl.conf.
+def get_config(env):
+    config = configparser.ConfigParser()
+    config.read("conf/sbdl.conf")
+    conf = {}
+    for (key, val) in config.items(env):
+        conf[key] = val
+    return conf
+
+# The next one is the get_spark_conf(). This guy is similar to the get_config(). But it will read spark.conf file.
+# This function creates a SparkConf object and adds all the configurations in SparkConf. We are not keeping the spark.conf values in a Python dictionary. Instead, we are keeping it in the SparkConf object. Why? Because Spark configurations are used only once at the time of creating a SparkSession. And the SparkSession directly uses the SparkConf object. So we are directly loading it into the SparkConf object. You will see it when we look at the code for creating a Spark session.
+def get_spark_conf(env):
+    spark_conf = SparkConf()
+    config = configparser.ConfigParser()
+    config.read("conf/spark.conf")
+
+    for (key, val) in config.items(env):
+        spark_conf.set(key, val)
+    return spark_conf
+
+# The last one is the get_data_filter(). This guy will help us to build a where clause at runtime. What does it mean? We will be loading account data from the hive tables. By default, we will be loading all the records from the account tables. But we want to have the flexibility to configure filter conditions. For example, you may have a requirement to load only those records where active_ind = 1. So, we can have a filter condition in our sbdl.conf file.
+# Look at the sbdl.conf file line 4. We have a configuration here. It says, account.filter = active_ind = 1. So the account.filter is the filter name, and active_ind = 1 is the filter condition. Now come back to the ConfigLoader loader. So the get_data_filter() will load the filter condition from the side.conf file and return a string. We will use this string in the where clause while loading the data.
+def get_data_filter(env, data_filter):
+    conf = get_config(env)
+    return "true" if conf[data_filter] == "" else conf[data_filter]
+```
+
+SBDL/lib/DataLoader.py - The DataLoader will load data and create data frames. We have six functions here. We have three tables to load. So we have two sets of functions for each table.
+
+```python
+from lib import ConfigLoader
+
+# We have three functions to define a schema for all three tables.
+# Whenever I need a schema for the account table, I can call this function. The same goes for the other two tables; we have get_schema() functions for all three tables.
+def get_account_schema():
+    schema = """load_date date,active_ind int,account_id string,
+        source_sys string,account_start_date timestamp,
+        legal_title_1 string,legal_title_2 string,
+        tax_id_type string,tax_id string,branch_code string,country string"""
+    return schema
 
 
+def get_party_schema():
+    schema = """load_date date,account_id string,party_id string,
+    relation_type string,relation_start_date timestamp"""
+    return schema
+
+
+def get_address_schema():
+    schema = """load_date date,party_id string,address_line_1 string,
+    address_line_2 string,city string,postal_code string,
+    country_of_address string,address_start_date date"""
+    return schema
+
+# Look at the last three functions. read_accounts, read_parties and read_address
+# The read_accounts() code is super simple and works using the enable_hive argument. In the QA and PROD environment, the enable_hive will be true, and we will read data from the hive table. I will also load the filter condition from the config file using the get_data_filter() function. Then I will apply it in the where clause. We will not have the hive database in the local environment, so the enable_hive will be false. And we will load the test data from the CSV file. This approach allows me to run my application locally and in QA and PROD environments.
+# The read_parties() will read from the parties table, and the read_address() will read from the address table. These functions will read the data, create a dataframe and return it.
+def read_accounts(spark, env, enable_hive, hive_db):
+    runtime_filter = ConfigLoader.get_data_filter(env, "account.filter")
+    if enable_hive:
+        return spark.sql("select * from " + hive_db + ".accounts").where(runtime_filter)
+    else:
+        return spark.read \
+            .format("csv") \
+            .option("header", "true") \
+            .schema(get_account_schema()) \
+            .load("test_data/accounts/") \
+            .where(runtime_filter)
+
+
+def read_parties(spark, env, enable_hive, hive_db):
+    runtime_filter = ConfigLoader.get_data_filter(env, "party.filter")
+    if enable_hive:
+        return spark.sql("select * from " + hive_db + ".parties").where(runtime_filter)
+    else:
+        return spark.read \
+            .format("csv") \
+            .option("header", "true") \
+            .schema(get_party_schema()) \
+            .load("test_data/parties/") \
+            .where(runtime_filter)
+
+
+def read_address(spark, env, enable_hive, hive_db):
+    runtime_filter = ConfigLoader.get_data_filter(env, "address.filter")
+    if enable_hive:
+        return spark.sql("select * from " + hive_db + ".party_address").where(runtime_filter)
+    else:
+        return spark.read \
+            .format("csv") \
+            .option("header", "true") \
+            .schema(get_address_schema()) \
+            .load("test_data/party_address/") \
+            .where(runtime_filter)
+```
+
+SBDL/lib/Transformations.py - The Transformations package is home to all the transformations. We have to sever transformation functions here. The transformations are the core of business logic. Almost all the main work is done here. You may have to spend some time to fully understand the transformation's logic. However, let me give you a quick walk-through.
+
+Transformations.py
+
+```python
+from pyspark.sql.functions import struct, lit, col, array, when, isnull, filter, current_timestamp, date_format, expr, \
+    collect_list
+
+# The first function is the get_insert_operation(). This one is super simple. It creates a triplet of three values. operation, NewValue, OldValue. We must send all the data elements as a triple of these three. So I created a function so I don't have to code the triplet creation all over the place.
+def get_insert_operation(column, alias):
+    return struct(lit("INSERT").alias("operation"),
+                  column.alias("newValue"),
+                  lit(None).alias("oldValue")).alias(alias)
+
+# We have three transformation functions for the three tables. get_contract(), get_relations() and get_address().
+# get_contract() looks complex, but it is not. The main purpose of this function is to take the account dataframe and convert it into a dataframe of triplets for account fields.
+# We have some null handling complexities with the contract_title, and that's why it looks complex. But I am sure if you spend some time with the code, you can understand how it is done.
+def get_contract(df):
+    contract_title = array(when(~isnull("legal_title_1"),
+                                struct(lit("lgl_ttl_ln_1").alias("contractTitleLineType"),
+                                       col("legal_title_1").alias("contractTitleLine")).alias("contractTitle")),
+                           when(~isnull("legal_title_2"),
+                                struct(lit("lgl_ttl_ln_2").alias("contractTitleLineType"),
+                                       col("legal_title_2").alias("contractTitleLine")).alias("contractTitle"))
+                           )
+
+    contract_title_nl = filter(contract_title, lambda x: ~isnull(x))
+
+    tax_identifier = struct(col("tax_id_type").alias("taxIdType"),
+                            col("tax_id").alias("taxId")).alias("taxIdentifier")
+
+    return df.select("account_id", get_insert_operation(col("account_id"), "contractIdentifier"),
+                     get_insert_operation(col("source_sys"), "sourceSystemIdentifier"),
+                     get_insert_operation(col("account_start_date"), "contactStartDateTime"),
+                     get_insert_operation(contract_title_nl, "contractTitle"),
+                     get_insert_operation(tax_identifier, "taxIdentifier"),
+                     get_insert_operation(col("branch_code"), "contractBranchCode"),
+                     get_insert_operation(col("country"), "contractCountry"),
+                     )
+
+# get_relations() will take the party dataframe and create triplets for the party fields.
+def get_relations(df):
+    return df.select("account_id", "party_id",
+                     get_insert_operation(col("party_id"), "partyIdentifier"),
+                     get_insert_operation(col("relation_type"), "partyRelationshipType"),
+                     get_insert_operation(col("relation_start_date"), "partyRelationStartDateTime")
+                     )
+
+# The get_address takes an address dataframe and packages all the fields into the party address struct. Then we use the get_insert_operation() function to convert the partyAddress into a tripplet.
+def get_address(df):
+    address = struct(col("address_line_1").alias("addressLine1"),
+                     col("address_line_2").alias("addressLine2"),
+                     col("city").alias("addressCity"),
+                     col("postal_code").alias("addressPostalCode"),
+                     col("country_of_address").alias("addressCountry"),
+                     col("address_start_date").alias("addressStartDate")
+                     )
+
+    return df.select("party_id", get_insert_operation(address, "partyAddress"))
+
+# Then we have two functions to join data frames. join_party_address and join_contract_party. Both are simple.
+# The join_contract_party() is a simple join operation. The join_party_address() is a little complex. And the complexity is to collect multiple parties for a single account and create a list. So we group by account_id and use the collect_list() to create a list of all parties by the account_id.
+def join_party_address(p_df, a_df):
+    return p_df.join(a_df, "party_id", "left_outer") \
+        .groupBy("account_id") \
+        .agg(collect_list(struct("partyIdentifier",
+                                 "partyRelationshipType",
+                                 "partyRelationStartDateTime",
+                                 "partyAddress"
+                                 ).alias("partyDetails")
+                          ).alias("partyRelations"))
+
+
+def join_contract_party(c_df, p_df):
+    return c_df.join(p_df, "account_id", "left_outer")
+
+
+# The last function is the apply_header() function. This function takes a final dataframe and adds an event header to each record. Looks like a lot of complex code, but it is not. You may have to spend some time reading and investigating the code to understand how we achieve the requirements. But it should be reasonably easy to understand it.
+def apply_header(spark, df):
+    header_info = [("SBDL-Contract", 1, 0), ]
+    header_df = spark.createDataFrame(header_info) \
+        .toDF("eventType", "majorSchemaVersion", "minorSchemaVersion")
+
+    event_df = header_df.hint("broadcast").crossJoin(df) \
+        .select(struct(expr("uuid()").alias("eventIdentifier"),
+                       col("eventType"), col("majorSchemaVersion"), col("minorSchemaVersion"),
+                       lit(date_format(current_timestamp(), "yyyy-MM-dd'T'HH:mm:ssZ")).alias("eventDateTime")
+                       ).alias("eventHeader"),
+                array(struct(lit("contractIdentifier").alias("keyField"),
+                             col("account_id").alias("keyValue")
+                             )).alias("keys"),
+                struct(col("contractIdentifier"),
+                       col("sourceSystemIdentifier"),
+                       col("contactStartDateTime"),
+                       col("contractTitle"),
+                       col("taxIdentifier"),
+                       col("contractBranchCode"),
+                       col("contractCountry"),
+                       col("partyRelations")
+                       ).alias("payload")
+                )
+
+    return event_df
+```
+
+SBDL/lib/Utils.py - And the Utils package for anything else that doesn't fit into the other packages.
+
+```python
+from pyspark.sql import SparkSession
+from lib.ConfigLoader import get_spark_conf
+
+# This function creates a Spark Session. I have two scenarios for creating Spark Session. Create Spark Session for the local environment Create Spark Session for the QA or PROD environments For local, I will set the master as local and log4j.properties from the current directory. That's the only difference. The master configuration will come from the spark-submit command line for all other environments. So we do not set anything for the master. It will be automatically picked from the spark-submit command line. Similarly, log4j.properties will also come from the spark-submit command line option. You should also notice the get_spark_conf() function here. We defined this function in the ConfigLoader and are using it here. This function will load Spark Session configurations from the spark.conf file and use it to create the Spark Session.
+def get_spark_session(env):
+    if env == "LOCAL":
+        return SparkSession.builder \
+            .config(conf=get_spark_conf(env)) \
+            .config('spark.sql.autoBroadcastJoinThreshold',-1) \
+            .config('spark.sql.adaptive.enabled','false') \
+            .config('spark.driver.extraJavaOptions',
+                    '-Dlog4j.configuration=file:log4j.properties') \
+            .master("local[2]") \
+            .enableHiveSupport() \
+            .getOrCreate()
+    else:
+        return SparkSession.builder \
+            .config(conf=get_spark_conf(env)) \
+            .enableHiveSupport() \
+            .getOrCreate()
+```
+
+Now let's move to the logger. The logger is standard code except for the project name. It doesn't change and remains the same for almost all the Spark projects. We only change the project name for the logger. So nothing much to talk about here.
+
+```python
+class Log4j(object):
+    def __init__(self, spark):
+        log4j = spark._jvm.org.apache.log4j
+        self.logger = log4j.LogManager.getLogger("sbdl")
+
+    def warn(self, message):
+        self.logger.warn(message)
+
+    def info(self, message):
+        self.logger.info(message)
+
+    def error(self, message):
+        self.logger.error(message)
+
+    def debug(self, message):
+        self.logger.debug(message)
+```
+
+Now let's go to the main method and see how everything is stitched together. The main code starts by creating a spark session. I am using Utils.get_spark_session() function to create the Spark session.
+
+Then I create the logger. The logger requires a Spark session. So I cannot create the logger before I create the Spark session.
+
+The next step is to read the account dataframe and transform it.
+
+Then we read the parties and transform them.
+
+The next step is to read the address and transform it.
+
+So we read all three tables and transformed them individually. Then we start joining them. We will join the party and address it together.
+
+The next step is to bring in the accounts and join them also. The data_df creates the payload.
+
+Finally, we call the apply_header() function to add the event header over the data_df. The final_df is the dataframe having everything we need. And this is what I am going to send to the Kafka topic.
+
+Kafka takes a key/value pair. I mean, you cannot send a 10-column dataframe to Kafka. To send a dataframe to Kafka, it must be a two-column dataframe. The first column must be a key, and the second field should be a value. Kafka accepts only key/value dataframe. So we will convert the final_df into a key/value dataframe. Use the select statement and take only two fields. I will take contractIdentifier.newValue and call it the key. Then I will take everything using the * and package it into a struct(). The value should go to Kafka as a JSON. So we will use the two json function and convert the value column into a JSON string. 
+
+The kafka_kv_df is a two column dataframe. We have a key, and the rest of the fields are converted into a JSON string. That's the trick for sending a dataframe to Kafka.
+
+
+```python
+import sys
+import uuid
+
+from pyspark.sql.functions import struct, col, to_json
+
+from lib import ConfigLoader, Utils, DataLoader, Transformations
+from lib.logger import Log4j
+
+if __name__ == '__main__':
+
+    if len(sys.argv) < 3:
+        print("Usage: sbdl {local, qa, prod} {load_date} : Arguments are missing")
+        sys.exit(-1)
+
+    job_run_env = sys.argv[1].upper()
+    load_date = sys.argv[2]
+    job_run_id = "SBDL-" + str(uuid.uuid4())
+
+    print("Initializing SBDL Job in " + job_run_env + " Job ID: " + job_run_id)
+    conf = ConfigLoader.get_config(job_run_env)
+    enable_hive = True if conf["enable.hive"] == "true" else False
+    hive_db = conf["hive.database"]
+
+    print("Creating Spark Session")
+    # creating a spark session
+    spark = Utils.get_spark_session(job_run_env)
+
+    # create logger
+    logger = Log4j(spark)
+
+    # read the account dataframe and transform it
+    logger.info("Reading SBDL Account DF")
+    accounts_df = DataLoader.read_accounts(spark, job_run_env, enable_hive, hive_db)
+    contract_df = Transformations.get_contract(accounts_df)
+
+    # read the parties and transform them
+    logger.info("Reading SBDL Party DF")
+    parties_df = DataLoader.read_parties(spark, job_run_env, enable_hive, hive_db)
+    relations_df = Transformations.get_relations(parties_df)
+
+    # read the address and transform it
+    logger.info("Reading SBDL Address DF")
+    address_df = DataLoader.read_address(spark, job_run_env, enable_hive, hive_db)
+    relation_address_df = Transformations.get_address(address_df)
+
+    # join the party and address it together
+    logger.info("Join Party Relations and Address")
+    party_address_df = Transformations.join_party_address(relations_df, relation_address_df)
+
+    # bring in the accounts and join them also
+    logger.info("Join Account and Parties")
+    # data_df creates the payload.
+    data_df = Transformations.join_contract_party(contract_df, party_address_df)
+
+    # call the apply_header() function to add the event header over the data_df
+    logger.info("Apply Header and create Event")
+    # final_df is the dataframe having everything we need
+    # And this is what I am going to send to the Kafka topic.
+    final_df = Transformations.apply_header(spark, data_df)
+    logger.info("Preparing to send data to Kafka")
+    # So we will convert the final_df into a key/value dataframe.
+    # Kafka accepts only key/value dataframe.
+    # Take contractIdentifier.newValue and call it the key.
+    # Then take everything using the * and package it into a struct(). 
+    # The value should go to Kafka as a JSON.
+    # We use the two json function and convert the value column into a JSON string.
+    # The kafka_kv_df is a two column dataframe.
+    # We have a key, and the rest of the fields are converted into a JSON string
+    # That's the trick for sending a dataframe to Kafka.
+    kafka_kv_df = final_df.select(col("payload.contractIdentifier.newValue").alias("key"),
+                                  to_json(struct("*")).alias("value"))
+    input("Press Any Key")
+    # kafka_kv_df.write.format("noop").mode("overwrite").save("test_data\noop")
+
+    # Keep it in vault or other secure place, authorize application to extract it from there
+    api_key = conf["kafka.api_key"]
+    api_secret = conf["kafka.api_secret"]
+
+    kafka_kv_df.write \
+        .format("kafka") \
+        .option("kafka.bootstrap.servers", conf["kafka.bootstrap.servers"]) \
+        .option("topic", conf["kafka.topic"]) \
+        .option("kafka.security.protocol", conf["kafka.security.protocol"]) \
+        .option("kafka.sasl.jaas.config", conf["kafka.sasl.jaas.config"].format(api_key, api_secret)) \
+        .option("kafka.sasl.mechanism", conf["kafka.sasl.mechanism"]) \
+        .option("kafka.client.dns.lookup", conf["kafka.client.dns.lookup"]) \
+        .save()
+
+    logger.info("Finished sending data to Kafka")
+```
+
+We are still left with the details of how to send the kafka_kv_df to Kafka and how to write unit test cases.
+
+And I will cover these two items in a separate lecture.
 
 [⬆ Back to content](#content)
 
@@ -1156,8 +1654,382 @@ That's how it works. And I showed you all the manual work. However, unit testing
 
 [⬆ Back to content](#content)
 
-### Subheader
+What is unit testing? 
 
+What do we do in Unit Testing? 
+
+What do we do in Unit Testing?
+
+Let's start with the first question. In software development, we write our code as reusable functions.
+
+In Section 13 Capstone Project\SBDL\lib\ConfigLoader.py we have 3 functions. 
+
+ConfigLoader.py
+
+```python
+import configparser
+from pyspark import SparkConf
+
+
+def get_config(env):
+    config = configparser.ConfigParser()
+    config.read("conf/sbdl.conf")
+    conf = {}
+    for (key, val) in config.items(env):
+        conf[key] = val
+    return conf
+
+
+def get_spark_conf(env):
+    spark_conf = SparkConf()
+    config = configparser.ConfigParser()
+    config.read("conf/spark.conf")
+
+    for (key, val) in config.items(env):
+        spark_conf.set(key, val)
+    return spark_conf
+
+
+def get_data_filter(env, data_filter):
+    conf = get_config(env)
+    return "true" if conf[data_filter] == "" else conf[data_filter]
+```
+
+Each function is a unit of application code. I can call these functions, and they should work independently. And that's why we consider a function the smallest unit of the application.
+
+But how do we test it? We must write code to call the function and pass the required argument to the function.
+
+The function will do the following. Read the sbdl.conf Create a Python dictionary Add all the configurations as key/value pairs in the dictionary and return the dictionary. And I will get the dictionary in the conf variable - conf = egtconfig("LOCAL")
+
+```python
+def get_config(env):
+    config = configparser.ConfigParser()
+    config.read("conf/sbdl.conf")
+    conf = {}
+    for (key, val) in config.items(env):
+        conf[key] = val
+    return conf
+```
+
+But we want to test whether the conf dictionary has correct values from the sbdl.conf file. How do I test it? I can print the conf object. And it will show me an output like this.
+
+```json
+{
+'enable.hive': 'false',
+'hive.database': 'null',
+'account.filter': 'active_ind = 1',
+'kafka.topic': 'sbdl_kafka_cloud',
+'kafka.security.protocol': 'SASL_SSL'
+}
+```
+
+Now I can see the output and verify it. We can open the sbdl.conf file and verify all the values are coming correctly from the file. Let me compare one value. Look at the kafka.topic. What is the value of this configuration - sbdl_kafka_cloud
+
+Now go to the Section 13 Capstone Project\SBDL\conf\sbdl.conf file and look at the Kafka.topic value in the local section (line 7) - "kafka.topic = sbdl_kafka_cloud". It matches. The exact value comes in the output. So my function is to read the configurations correctly from the file.
+
+But I am still not done. I tested reading from the local section. Let me test one more scenario. Here is the code for the second scenario. This time, I want to call the function for QA environmnet. Let's see if it is reading QA configurations or local environment configurations.
+
+```python
+conf = get_config("QA")
+print(conf)
+```
+
+Here is the output.
+
+```json
+{
+'enable.hive': 'true', 
+'hive.database': 'sbdl_db_qa',
+'account.filter': 'active_ind = 1',
+'kafka.topic': 'sbdl_kafka_cloud',
+'kafka.security.protocol': 'SASL_SSL'
+}
+```
+
+This time, we will check the hive.database value. In Section 13 Capstone Project\SBDL\conf\sbdl.conf (line 17) - "hive.database = sbdl_db_qa". The hive.database value was null for the local. But for QA, it comes correctly from the file's QA section.
+
+Now we feel confident about my function. We tested two scenarios for my get_config(), and both worked as expected. And that should be enough to give us confidence that our function is doing what it is expected to do. All this activity is known as unit testing.
+
+I tested one unit of my code, and I tested it using two test scenarios. But I have done manual unit testing. Can we automate it? Can I write code to test my function? Yes, you can do that. Let's try coding it.
+
+Here is the code for my first test scenario.
+
+```python
+conf = get_config("LOCAL")
+assert conf["kafka.topic"] == "sbdl_kafka_cloud"
+```
+
+And here is the code for the second scenario.
+
+```python
+conf = get_config("QA")
+assert conf["hive.database"] == "sbdl_db_qa"
+```
+
+So what we are doing? We are calling my function to get the Python dictionary. The result comes in the conf variable. We were doing the same in the manual testing also. But in manual testing, I will print the result and manually see it myself. Then I will compare it with the value in the local section of the sbdl.conf file. But in automation testing, I will use the assert statement in automation testing to compare the returned value with the expected value. The assert statement will pass If both the values are the same and throw an error if they are different. The assert statement is like an if/else statement. If the condition is true, do nothing; else, raise an error. That's how you can write code to test your functions. And this approach is known as automation of unit test cases or automated unit testing. 
+
+I gave you a raw example to understand the idea. But to do this properly, you will need to use a unit testing framework. We have many unit testing frameworks, but PyTest is the most popular. So let's talk a little about PyTest and implement these two scenarios using the pytest.
+
+Using PyTest can be done in the following steps. 
+
+1. Create a test file 
+2. Import the pytest package
+3. Create a Pytest fixture
+4. Create Pytest functions
+
+Let's try doing all of this step by step. The first step is to create a test file so you can write all your test scenarios in the file. The test file is nothing but a python file. So let me create a new Python file for my project.
+
+In Section 13 Capstone Project\SBDL\test_pytest_sbdl.py file we have all test connected with this scenarion. The name is important. A pytest file name must start with test_or end with _test.py. You can give whatever name you want, but the file name should have a test at the beginning or end.
+
+The pytest framework automatically discovers your test cases by looking at your project's file names. So the test file name must follow a rule to help the pytest framework identify the correct files.
+
+Section 13 Capstone Project\SBDL\test_pytest_sbdl.py
+
+```python
+# import rquired libraries
+import pytest
+from lib.ConfigLoader import get_config
+from lib.Utils import get_spark_session
+
+# '@' means that the code is a fixcture for test case and not a regular function
+# A fixture is used to provide a fixed baseline for tests, such as a Spark session or test data.
+# Now, whenever I need a spark Session, I will use this fixture. I don't have to create Spark Session again for any test case.
+@pytest.fixture(scope='session')
+def spark():
+    return get_spark_session("LOCAL")
+
+# This is how we implement our unit test case.
+def test_get_config():
+    # We are calling get_config("LOCAL"), which returns a conf_local Python dictionary.
+    conf_local = get_config("LOCAL")
+    # Then we are again calling get_config("QA"). It will read the QA section of the configuration and return the results in the conf_qa.
+    conf_qa = get_config("QA")
+    # Assert statements
+    # The first assert statement compares one configuration from the local section.
+    assert conf_local["kafka.topic"] == "sbdl_kafka_cloud"
+    # Second assertion is to verify a configuration from the QA section.
+    assert conf_qa["hive.database"] == "sbdl_db_qa"
+```
+
+In Section 13 Capstone Project\SBDL\lib\DataLoader.py we have six functions. We want to test these functions also. So let me show you a new test case for the read_accounts() function. 
+
+This function reads the account data and returns a dataframe.
+
+```python
+def read_accounts(spark, env, enable_hive, hive_db):
+    runtime_filter = ConfigLoader.get_data_filter(env, "account.filter")
+    if enable_hive:
+        return spark.sql("select * from " + hive_db + ".accounts").where(runtime_filter)
+    else:
+        return spark.read \
+            .format("csv") \
+            .option("header", "true") \
+            .schema(get_account_schema()) \
+            .load("test_data/accounts/") \
+            .where(runtime_filter)
+```
+
+Create a new unit test case for this function in test_pytest_sbdl.py.
+
+Section 13 Capstone Project\SBDL\test_pytest_sbdl.py
+
+```python
+# import rquired libraries
+import pytest
+from lib.ConfigLoader import get_config
+from lib.Utils import get_spark_session
+
+# The pytest fixture is a technique to create reusable data or configurations.
+# This fixture creates and returns a spark session.
+# We need this fixture in our test case. So, in our test_read_accounts() function, I will ask pytest to pass the spark fixture as an argument.
+@pytest.fixture(scope='session')
+def spark():
+    return get_spark_session("LOCAL")
+
+
+# When I run the test_read_accounts(), the pytest framework will know I need a spark fixture.
+# So it will call the spark() fixture function, take the return value, and pass it here.
+def test_read_accounts(spark):
+    accounts_df = DataLoader.read_accounts(spark, "LOCAL", False, None)
+    assert accounts_df.count() == 8
+```
+
+It is a super simple test case.I am calling DataLoader.read_accounts() function with all the necessory arguments. If the fuction works correctly, I will give me accounts_df. I know I have eight records in my accounts test file. So I assert the accounts_df.count() == 8. If I get eight records, I am sure my read_accounts() function leads the data correctly. 
+
+And that's a super simple test case. You can write a more complex test case to verify all the records. We will go true one such test case in a minute. But let's keep this test case as simple as validating the record count. The record count is good enough to verify my function is working as expected.
+
+Let's create a test case for read_parties().
+
+
+```python
+# import rquired libraries
+import pytest
+from lib.ConfigLoader import get_config
+from lib.Utils import get_spark_session
+
+# fixture is for def test_read_parties_row() function.
+# We manually created a list of 11 rows. We know that if the function reads all the rows correctly, I should match with the expected_party_rows.
+@pytest.fixture(scope='session')
+def expected_party_rows():
+    return [Row(load_date=date(2022, 8, 2), account_id='6982391060',
+                party_id='9823462810', relation_type='F-N', relation_start_date=datetime(2019, 7, 29, 6, 21, 32)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391061', party_id='9823462811', relation_type='F-N',
+                relation_start_date=datetime(2018, 8, 31, 5, 27, 22)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391062', party_id='9823462812', relation_type='F-N',
+                relation_start_date=datetime(2018, 8, 25, 15, 50, 29)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391063', party_id='9823462813', relation_type='F-N',
+                relation_start_date=datetime(2018, 5, 11, 7, 23, 28)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391064', party_id='9823462814', relation_type='F-N',
+                relation_start_date=datetime(2019, 6, 6, 14, 18, 12)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391065', party_id='9823462815', relation_type='F-N',
+                relation_start_date=datetime(2019, 5, 4, 5, 12, 37)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391066', party_id='9823462816', relation_type='F-N',
+                relation_start_date=datetime(2019, 5, 15, 10, 39, 29)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391067', party_id='9823462817', relation_type='F-N',
+                relation_start_date=datetime(2018, 5, 16, 9, 53, 4)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391068', party_id='9823462818', relation_type='F-N',
+                relation_start_date=datetime(2017, 11, 27, 1, 20, 12)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391067', party_id='9823462820', relation_type='F-S',
+                relation_start_date=datetime(2017, 11, 20, 14, 18, 5)),
+            Row(load_date=date(2022, 8, 2), account_id='6982391067', party_id='9823462821', relation_type='F-S',
+                relation_start_date=datetime(2018, 7, 19, 18, 56, 57))]
+
+# The pytest fixture is a technique to create reusable data or configurations.
+# This fixture creates and returns a spark session.
+# We need this fixture in our test case. So, in our test_read_accounts() function, I will ask pytest to pass the spark fixture as an argument.
+@pytest.fixture(scope='session')
+def spark():
+    return get_spark_session("LOCAL")
+
+# We are reading the parties' data files to create a dataframe.
+# Then I use the collect() action to bring all the rows back to the python list.
+# So the actual_party_rows is the list of rows returned by the read_parties() function.
+def test_read_parties_row(spark, expected_party_rows):
+    actual_party_rows = DataLoader.read_parties(spark, "LOCAL", False, None).collect()
+    # compare it with the expected party rows. If that works, I know; my function is working as expected.
+    assert expected_party_rows == actual_party_rows
+```
+
+We created the test_read_parties_row() function. This function takes two fixtures. The first is the spark session, and the second is the expected_party_rows. We already created a spark session fixture. The expected_party_rows rows fixture is not yet ready, but that's fine.
+
+Quick summarize:
+
+Creating unit test cases is all about creating test functions. So we choose our code and think about it to understand how to test the functionality. In most cases, it will compare actual and expected results. And then, we write code to implement that test. You can use the pytest framework for doing all this. Pytest allows you to define your test cases as test functions. You can also define a pytest fixture to create the expected data set and spark session. The framework will automatically pass the fixture to your test function.
+
+Now let me add two more final ideas to unit testing:
+1. Store expected results in files
+2. Use the chispa framework to compare dataframe
+
+The first one is simple. Let me explain it with an example. Go to the Transformations package in the lib folder - Section 13 Capstone Project\SBDL\lib\Transformations.py. Look for the get_contract() function. 
+
+```python
+def get_contract(df):
+    contract_title = array(when(~isnull("legal_title_1"),
+                                struct(lit("lgl_ttl_ln_1").alias("contractTitleLineType"),
+                                       col("legal_title_1").alias("contractTitleLine")).alias("contractTitle")),
+                           when(~isnull("legal_title_2"),
+                                struct(lit("lgl_ttl_ln_2").alias("contractTitleLineType"),
+                                       col("legal_title_2").alias("contractTitleLine")).alias("contractTitle"))
+                           )
+
+    contract_title_nl = filter(contract_title, lambda x: ~isnull(x))
+
+    tax_identifier = struct(col("tax_id_type").alias("taxIdType"),
+                            col("tax_id").alias("taxId")).alias("taxIdentifier")
+
+    return df.select("account_id", get_insert_operation(col("account_id"), "contractIdentifier"),
+                     get_insert_operation(col("source_sys"), "sourceSystemIdentifier"),
+                     get_insert_operation(col("account_start_date"), "contactStartDateTime"),
+                     get_insert_operation(contract_title_nl, "contractTitle"),
+                     get_insert_operation(tax_identifier, "taxIdentifier"),
+                     get_insert_operation(col("branch_code"), "contractBranchCode"),
+                     get_insert_operation(col("country"), "contractCountry"),
+                     )
+
+```
+
+This function takes an account dataframe, applies all these transformations we defined here, and returns the result. We want to test this function.
+
+How to do it? The idea is simple. Compare the actual result with the expected result. If both match, you are good to pass the test case. But you need the actual result and the expected result. I have already prepared the expected result. Go to Section 13 Capstone Project\SBDL\test_data\results\contract_df.json file.
+
+```json
+{"account_id":"6982391060","contractIdentifier":{"operation":"INSERT","newValue":"6982391060"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"COH"},"contactStartDateTime":{"operation":"INSERT","newValue":"2018-03-24T13:56:45.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Tiffany Riley"},{"contractTitleLineType":"lgl_ttl_ln_2","contractTitleLine":"Matthew Davies"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"EIN","taxId":"ZLCK91795330413525"}},"contractBranchCode":{"operation":"INSERT","newValue":"ACXMGBA5"},"contractCountry":{"operation":"INSERT","newValue":"Mexico"}}
+{"account_id":"6982391061","contractIdentifier":{"operation":"INSERT","newValue":"6982391061"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"ADS"},"contactStartDateTime":{"operation":"INSERT","newValue":"2018-07-19T11:24:49.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Garcia and Sons"},{"contractTitleLineType":"lgl_ttl_ln_2","contractTitleLine":"Taylor Guzman"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"SSP","taxId":"CADU39916151090321"}},"contractBranchCode":{"operation":"INSERT","newValue":"SHJFGBML"},"contractCountry":{"operation":"INSERT","newValue":"United States"}}
+{"account_id":"6982391067","contractIdentifier":{"operation":"INSERT","newValue":"6982391067"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"BDL"},"contactStartDateTime":{"operation":"INSERT","newValue":"2018-08-29T17:18:59.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Acosta Inc"},{"contractTitleLineType":"lgl_ttl_ln_2","contractTitleLine":"David Walker"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"SSP","taxId":"UJLN20870916345792"}},"contractBranchCode":{"operation":"INSERT","newValue":"WZTEGBTG"},"contractCountry":{"operation":"INSERT","newValue":"Canada"}}
+{"account_id":"6982391064","contractIdentifier":{"operation":"INSERT","newValue":"6982391064"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"ADS"},"contactStartDateTime":{"operation":"INSERT","newValue":"2018-03-28T15:47:43.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Allen Group"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"CPR","taxId":"WJMX61093523376960"}},"contractBranchCode":{"operation":"INSERT","newValue":"OCCKGB65"},"contractCountry":{"operation":"INSERT","newValue":"Canada"}}
+{"account_id":"6982391065","contractIdentifier":{"operation":"INSERT","newValue":"6982391065"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"COR"},"contactStartDateTime":{"operation":"INSERT","newValue":"2018-06-30T22:33:19.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Austin Miles"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"EIN","taxId":"TYAB75470638120665"}},"contractBranchCode":{"operation":"INSERT","newValue":"XCVKGB49"},"contractCountry":{"operation":"INSERT","newValue":"Canada"}}
+{"account_id":"6982391066","contractIdentifier":{"operation":"INSERT","newValue":"6982391066"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"BDL"},"contactStartDateTime":{"operation":"INSERT","newValue":"2017-08-25T03:00:00.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Miss Lisa Lee"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"SSP","taxId":"WFDP61047142851240"}},"contractBranchCode":{"operation":"INSERT","newValue":"CVYEGBJC"},"contractCountry":{"operation":"INSERT","newValue":"United States"}}
+{"account_id":"6982391062","contractIdentifier":{"operation":"INSERT","newValue":"6982391062"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"CML"},"contactStartDateTime":{"operation":"INSERT","newValue":"2017-09-24T08:14:17.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Theresa Mays"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"CPR","taxId":"WTUP76582369402245"}},"contractBranchCode":{"operation":"INSERT","newValue":"XCVKGB49"},"contractCountry":{"operation":"INSERT","newValue":"Canada"}}
+{"account_id":"6982391068","contractIdentifier":{"operation":"INSERT","newValue":"6982391068"},"sourceSystemIdentifier":{"operation":"INSERT","newValue":"BDL"},"contactStartDateTime":{"operation":"INSERT","newValue":"2018-05-11T15:24:57.000+05:30"},"contractTitle":{"operation":"INSERT","newValue":[{"contractTitleLineType":"lgl_ttl_ln_1","contractTitleLine":"Amanda Martin"}]},"taxIdentifier":{"operation":"INSERT","newValue":{"taxIdType":"EIN","taxId":"JDPX30428146546118"}},"contractBranchCode":{"operation":"INSERT","newValue":"ACXMGBA5"},"contractCountry":{"operation":"INSERT","newValue":"Mexico"}}
+```
+
+This is my expected result. I did manual testing, verified the result, and found it correct. So I captured the correct results and saved them here in this file. We will use this expected result to create automated unit testing.
+
+Go back to your test file and create a fixture for the expected result. We will paste it here because the code is a little lengthy.
+
+We define a schema and read the expected result from the data file.
+
+```python
+@pytest.fixture(scope='session')
+def expected_contract_df(spark):
+    schema = StructType([StructField('account_id', StringType()),
+                         StructField('contractIdentifier',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue', StringType()),
+                                                 StructField('oldValue', NullType())])),
+                         StructField('sourceSystemIdentifier',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue', StringType()),
+                                                 StructField('oldValue', NullType())])),
+                         StructField('contactStartDateTime',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue', TimestampType()),
+                                                 StructField('oldValue', NullType())])),
+                         StructField('contractTitle',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue',
+                                                             ArrayType(StructType(
+                                                                 [StructField('contractTitleLineType', StringType()),
+                                                                  StructField('contractTitleLine', StringType())]))),
+                                                 StructField('oldValue', NullType())])),
+                         StructField('taxIdentifier',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue',
+                                                             StructType([StructField('taxIdType', StringType()),
+                                                                         StructField('taxId', StringType())])),
+                                                 StructField('oldValue', NullType())])),
+                         StructField('contractBranchCode',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue', StringType()),
+                                                 StructField('oldValue', NullType())])),
+                         StructField('contractCountry',
+                                     StructType([StructField('operation', StringType()),
+                                                 StructField('newValue', StringType()),
+                                                 StructField('oldValue', NullType())]))])
+
+    return spark.read.format("json").schema(schema).load("test_data/results/contract_df.json")
+```
+
+Why do we want to keep the expected_contract_df records in a file and load it from the file? What if we have 500 expected rows? Writing code for creating 500 expected rows will be a lot of code. We can keep those 500 rows in a file and load it to create a fixture. We can even have 5K expected rows in a file. And that's why we prefer keeping expected rows in a file.
+
+So we learned to create expected results fixture. When the result set is large, we should keep it in the file. If it is small, we can even code it in the fixture.
+
+Now let's create a test case for his scenario.
+
+```python
+from pyspark.testing.utils import assertDataFrameEqual
+
+def test_get_contract(spark, expected_contract_df):
+    accounts_df = DataLoader.read_accounts(spark, "LOCAL", False, None)
+    actual_contract_df = Transformations.get_contract(accounts_df)
+    assert expected_contract_df.collect() == actual_contract_df.collect()
+    # this compare dataframes without saving them i a list and then conparing
+    assertDataFrameEqual(expected_contract_df, actual_contract_df, ignoreColumnName=True)
+```
+
+We will take the spark and the expected_contract_df fixtures. Then we will use the read_accounts() function to create the accounts_df. Finally, we will call the get_contract() function and pass the accounts_df. The get_contract() will return the actual dataframe. Now we have the actual_contract_df and expected_contract_df. 
+
+How do we compare these two guys? Collect the rows in a list and compare the list. We can use assertDataFrameEqual to avoid using lists.
 
 
 [⬆ Back to content](#content)
@@ -1168,9 +2040,270 @@ That's how it works. And I showed you all the manual work. However, unit testing
 
 [⬆ Back to content](#content)
 
-### Subheader
+We finished almost all the coding of the project requirements. However, the last step of the project is to send the final output to a Kafka topic.
+
+In Section 13 Capstone Project\SBDL\main.py, line 58 we created a kafka_kv_df, and now you want to send this dataframe to the Kafka topic. 
+
+We already know some basics of sending data to Kafka. Kafka accepts only key/value records.
+
+So if we want to send data to Kafka, you must create a dataframe with only two columns. The first column name must be key, and the second column name should be valued. That's a mandatory requirement.
+
+And we have already prepared our dataframe accordingly. Now, all we need to do is to send it to Kafka. But we need a Kafka cluster. You can configure Kafka on your local machine and test your code. But that's a lot of work. And in an actual project, you will have a Kafka cluster running on a remote location, and you should send your data to the remote Kafka cluster.
+
+```python
+import sys
+import uuid
+
+from pyspark.sql.functions import struct, col, to_json
+
+from lib import ConfigLoader, Utils, DataLoader, Transformations
+from lib.logger import Log4j
+
+if __name__ == '__main__':
+
+    if len(sys.argv) < 3:
+        print("Usage: sbdl {local, qa, prod} {load_date} : Arguments are missing")
+        sys.exit(-1)
+
+    job_run_env = sys.argv[1].upper()
+    load_date = sys.argv[2]
+    job_run_id = "SBDL-" + str(uuid.uuid4())
+
+    print("Initializing SBDL Job in " + job_run_env + " Job ID: " + job_run_id)
+    conf = ConfigLoader.get_config(job_run_env)
+    enable_hive = True if conf["enable.hive"] == "true" else False
+    hive_db = conf["hive.database"]
+
+    print("Creating Spark Session")
+    spark = Utils.get_spark_session(job_run_env)
+
+    logger = Log4j(spark)
+
+    logger.info("Reading SBDL Account DF")
+    accounts_df = DataLoader.read_accounts(spark, job_run_env, enable_hive, hive_db)
+    contract_df = Transformations.get_contract(accounts_df)
+
+    logger.info("Reading SBDL Party DF")
+    parties_df = DataLoader.read_parties(spark, job_run_env, enable_hive, hive_db)
+    relations_df = Transformations.get_relations(parties_df)
+
+    logger.info("Reading SBDL Address DF")
+    address_df = DataLoader.read_address(spark, job_run_env, enable_hive, hive_db)
+    relation_address_df = Transformations.get_address(address_df)
+
+    logger.info("Join Party Relations and Address")
+    party_address_df = Transformations.join_party_address(relations_df, relation_address_df)
+
+    logger.info("Join Account and Parties")
+    data_df = Transformations.join_contract_party(contract_df, party_address_df)
+
+    logger.info("Apply Header and create Event")
+    final_df = Transformations.apply_header(spark, data_df)
+    logger.info("Preparing to send data to Kafka")
+    kafka_kv_df = final_df.select(col("payload.contractIdentifier.newValue").alias("key"),
+                                  to_json(struct("*")).alias("value"))
+    input("Press Any Key")
+    # kafka_kv_df.write.format("noop").mode("overwrite").save("test_data\noop")
+
+    # Keep it in vault or other secure place, authorize application to extract it from there
+    api_key = conf["kafka.api_key"]
+    api_secret = conf["kafka.api_secret"]
+
+    kafka_kv_df.write \
+        .format("kafka") \
+        .option("kafka.bootstrap.servers", conf["kafka.bootstrap.servers"]) \
+        .option("topic", conf["kafka.topic"]) \
+        .option("kafka.security.protocol", conf["kafka.security.protocol"]) \
+        .option("kafka.sasl.jaas.config", conf["kafka.sasl.jaas.config"].format(api_key, api_secret)) \
+        .option("kafka.sasl.mechanism", conf["kafka.sasl.mechanism"]) \
+        .option("kafka.client.dns.lookup", conf["kafka.client.dns.lookup"]) \
+        .save()
+
+    logger.info("Finished sending data to Kafka")
+```
+
+So let's follow the same approach. We will create a Kafka cluster in the cloud and send data to the same. Go to https://www.confluent.io/.
+
+Click the Get Started Free button. Fill in your details and create a new account. They give you some free credits for 30 days and don't even ask you for credit card details. You can create a free account, use it to create a Kafka cluster, and learn things.
+
+They will send you a verification email and create a free confluent account. Once you have your account, you can go to https://confluent.cloud/ and log in to the Confluent Kafka Cloud platform.
+
+They will take you to the home page. Click this environments button and add cloud environment. Let me call it sbdl-dev. Scroll down and click the Begin Configuration. I will choose the free option. But you can even choose the paid option because you have free credits. They will charge you for the free credits. The next step is to choose a cloud platform. All are the same. Let me choose Azure. Then you must choose a cloud region. Let me choose the Singapore region because that will be close to me. Enable it. That's all, done.
+
+Now you can take a tutorial or go ahead and create a cluster. Let me create a cluster on my own. I will go with the basic cluster because I am not going to send a lot of data. Choose the cloud and the region. Choose region closer to you and availability: single zone
+
+Change the cluster name. Let me call it sbdl-dev-cluster and launch the cluster. That's all, we are done.
+
+Great! So you are now on your cluster home page. You can create a Kafka topic and do a few other things from here. We want to create one Kafka topic for our application so we can send data.
+
+Click the topic menu and create a topic. Give a name to your topic - sbdl-kafka-cloud, partitions: 6
+
+Default values for partitions and other things are acceptable to us. So hit the Create with defaults button. We are almost done setting up a Kafka cluster and creating a topic. Now we want to send our dataframe to this topic. 
+
+Click the Data Integration menu, and you will see different language clients. Kafka supports all these languages to interact with the Kafka cluster. We want to send data from the PySpark program. But internally, it is Java. PySpark code internally calls Java APIs. So choose the Java language from the list. And they will show you all the details. So what are all the details we got?
+
+- bootstrap.servers
+- security.protocol
+- sasl.jaas.config
+- sasl.mechanism
+- client.DNS.lookup
+- session.timeout.ms
+- and acks
+
+And some more details about the Schema Registry. We are not planning to use Schema Registry, so you can ignore those details. But all other details are essential. We will copy all these details and keep them in our config file.
+
+Go back to your project and open the sbdl.conf file. We have configuration for all the required values and pasted it here.
+
+Make sure you copy the correct values for your cluster and paste them here correctly.
+
+```python
+[LOCAL]
+enable.hive = false
+hive.database = null
+account.filter = active_ind = 1
+party.filter =
+address.filter =
+# kafka configs start
+# If you created a topic with a different name, you must change it here.
+kafka.topic = sbdl_kafka_cloud
+# Copy your Kafka.bootstrap.servers value from the webpage and replace it here.
+kafka.bootstrap.servers = pkc-4j8dq.southeastasia.azure.confluent.cloud:9092
+# Kafka.security.protocol remains the same for everyone.
+kafka.security.protocol = SASL_SSL
+# kafka.sasl.mechanism will also remain the same.
+kafka.sasl.mechanism = PLAIN
+# kafka.client.DNS.lookup will be the same for everyone.
+kafka.client.dns.lookup = use_all_dns_ips
+# kafka.sasl.jaas.config will also remain the same for everyone.
+# Only the username and password will change.
+# I placed the username and password with a placeholder.
+kafka.sasl.jaas.config = org.apache.kafka.common.security.plain.PlainLoginModule required username='{}' password='{}';
+# The last two things are kafka.api_key and kafka.api_secret.
+# Go back to your Confluent web page. You will see a button for Create Kafka Cluster API Key.
+kafka.api_key = S5R6XQ67ENKF7JUM
+kafka.api_secret = gs37/I3xWlpjxe8ZrG60q0dIZQKYmmUAcQ0HPdi9ntuhs365mW3opAVWUZqwi5Bi
+# kafka configs end
+```
+
+You can go back to the page and click the download and continue button. They will send you a file with all these details. But we already copied it, so there is nothing to worry about.
+
+That's all your preparation work. Come back to your project, and look at the sbdl.conf file. I have all the Kafka configuration details save here in the local environment section But we also have QA and PROD sections.
+
+The idea is to get the QA Kafka cluster details and keep them in the QA section. Similarly, you can collect the PROD Kafka cluster details and keep them in the PROD section.
+
+Now come back to the main method. I have already written code to send the dataframe to Kafka - line 59 - 67.
+
+```python
+import sys
+import uuid
+
+from pyspark.sql.functions import struct, col, to_json
+
+from lib import ConfigLoader, Utils, DataLoader, Transformations
+from lib.logger import Log4j
+
+if __name__ == '__main__':
+
+    if len(sys.argv) < 3:
+        print("Usage: sbdl {local, qa, prod} {load_date} : Arguments are missing")
+        sys.exit(-1)
+
+    job_run_env = sys.argv[1].upper()
+    load_date = sys.argv[2]
+    job_run_id = "SBDL-" + str(uuid.uuid4())
+
+    print("Initializing SBDL Job in " + job_run_env + " Job ID: " + job_run_id)
+    conf = ConfigLoader.get_config(job_run_env)
+    enable_hive = True if conf["enable.hive"] == "true" else False
+    hive_db = conf["hive.database"]
+
+    print("Creating Spark Session")
+    spark = Utils.get_spark_session(job_run_env)
+
+    logger = Log4j(spark)
+
+    logger.info("Reading SBDL Account DF")
+    accounts_df = DataLoader.read_accounts(spark, job_run_env, enable_hive, hive_db)
+    contract_df = Transformations.get_contract(accounts_df)
+
+    logger.info("Reading SBDL Party DF")
+    parties_df = DataLoader.read_parties(spark, job_run_env, enable_hive, hive_db)
+    relations_df = Transformations.get_relations(parties_df)
+
+    logger.info("Reading SBDL Address DF")
+    address_df = DataLoader.read_address(spark, job_run_env, enable_hive, hive_db)
+    relation_address_df = Transformations.get_address(address_df)
+
+    logger.info("Join Party Relations and Address")
+    party_address_df = Transformations.join_party_address(relations_df, relation_address_df)
+
+    logger.info("Join Account and Parties")
+    data_df = Transformations.join_contract_party(contract_df, party_address_df)
+
+    logger.info("Apply Header and create Event")
+    final_df = Transformations.apply_header(spark, data_df)
+    logger.info("Preparing to send data to Kafka")
+    kafka_kv_df = final_df.select(col("payload.contractIdentifier.newValue").alias("key"),
+                                  to_json(struct("*")).alias("value"))
+    input("Press Any Key")
+    # kafka_kv_df.write.format("noop").mode("overwrite").save("test_data\noop")
+
+    # Keep it in vault or other secure place, authorize application to extract it from there
+    api_key = conf["kafka.api_key"]
+    api_secret = conf["kafka.api_secret"]
+
+    # dataframe.write method to get the dataframe writer
+    kafka_kv_df.write \
+        # setting the format to Kafka
+        .format("kafka") \
+        # set different options
+        .option("kafka.bootstrap.servers", conf["kafka.bootstrap.servers"]) \
+        .option("topic", conf["kafka.topic"]) \
+        .option("kafka.security.protocol", conf["kafka.security.protocol"]) \
+        .option("kafka.sasl.jaas.config", conf["kafka.sasl.jaas.config"].format(api_key, api_secret)) \
+        .option("kafka.sasl.mechanism", conf["kafka.sasl.mechanism"]) \
+        .option("kafka.client.dns.lookup", conf["kafka.client.dns.lookup"]) \
+        # Finally, we call the save() method
+        .save()
+
+    logger.info("Finished sending data to Kafka")
+```
+
+So writing a data frame is the same. We use the same approach to write a dataframe to disk or Kafka topic. The only difference is in the format and options.
+
+You can set the format to Kafka, give all the Kafka connection details in the options and save it. Spark will write the dataframe to a Kafka topic. The Kafka format is not available in the default Spark packages. I will need a Spark Kafka connector package to make it work.
+
+So, let me go back to the spark.conf. Look at the spark.jars.packages configuration. Do you see the spark-SQL-Kafka connector package? This is mandatory. I configured my application to download and install the spark-SQL-Kafka package from the maven repository. It will happen automatically. I don't have to manually install it.
 
 
+```python
+[LOCAL]
+spark.app.name = sbdl-local
+# spark.jars.packages configuration
+spark.jars.packages = org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0
+[QA]
+spark.app.name = sbdl-qa
+spark.jars.packages = org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0
+spark.executor.cores = 5
+spark.executor.memory = 10GB
+spark.executor.memoryOverhead = 1GB
+spark.executor.instances = 20
+spark.sql.shuffle.partitions = 800
+[PROD]
+spark.app.name = sbdl
+spark.jars.packages = org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0
+spark.executor.cores = 5
+spark.executor.memory = 10GB
+spark.executor.memoryOverhead = 1GB
+spark.executor.instances = 20
+spark.sql.shuffle.partitions = 800
+```
+
+Run the main method and check the results. Go back to your Kafka cluster. Click the topics link. You will see your topic. Click it. Now go to messages. You should see your message. If not, choose jump to offset in the second lookup. Go to the next box, type 1, and you will see some partitions in the list. Choose any partition, and it will show you messages in that partition. Expand the value, and you can see your JSON data. Great! Once you are done, click the sbdl-dev link at the top.
+
+Once you are done, click the sbdl-dev link at the top. That's your environment name. Now click the three dots and delete your cluster.
+
+We learned how to send data to a Kafka topic. The approach is super simple. Prepare a Key/Value dataframe and send it to Kafka using the dataframe writer API. The format will be Kafka, and you must know the Kafka connection details.
 
 [⬆ Back to content](#content)
 
@@ -1180,7 +2313,6 @@ That's how it works. And I showed you all the manual work. However, unit testing
 
 [⬆ Back to content](#content)
 
-### Subheader
 
 
 
