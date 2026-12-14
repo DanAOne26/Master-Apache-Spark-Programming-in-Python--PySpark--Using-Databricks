@@ -9,7 +9,9 @@ from lib.ConfigLoader import get_config
 from lib.DataLoader import get_party_schema
 from lib.Utils import get_spark_session
 
-
+# '@' means that the code is a fixcture for test case and not a regular function
+# A fixture is used to provide a fixed baseline for tests, such as a Spark session or test data.
+# Now, whenever I need a spark Session, I will use this fixture. I don't have to create Spark Session again for any test case.
 @pytest.fixture(scope='session')
 def spark():
     return get_spark_session("LOCAL")
