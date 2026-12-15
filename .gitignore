@@ -1,1 +1,4 @@
 /.vscode
+/Section 10 Spark On Your Laptop UDE/HelloSparkConnect/HelloSparkConnect_private.py
+.env
+__pycache__/
